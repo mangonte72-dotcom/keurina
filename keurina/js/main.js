@@ -7,7 +7,7 @@ const page = document.body.dataset.page || 'accueil';
 const store = { get(k){try{return sessionStorage.getItem(k)}catch(e){return null}}, set(k,v){try{sessionStorage.setItem(k,v)}catch(e){}} };
 
 /* Active nav link */
-$$('[data-nav]').forEach(a=>a.classList.toggle('on',a.dataset.nav===page));
+$$('[data-nav]').forEach(a=>{const on=a.dataset.nav===page;a.classList.toggle('on',on);on?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');});
 
 /* Image fallback: wax pattern if an image fails */
 /* Photos : img/<nom>.jpg (photos du restaurant) → sinon photo provisoire → sinon motif */
@@ -165,7 +165,7 @@ const heroIn=()=>{
   tl.from('.hero__title span',{yPercent:110,rotate:6,duration:1.4,stagger:.05},'-=1.3')
     .from('.kick',{yPercent:120,duration:1,stagger:.1},'-=1.1')
     .from('.fade',{y:30,opacity:0,duration:1,stagger:.1},'-=1')
-    .from('.nav',{y:-40,opacity:0,duration:1},'-=1');
+    .fromTo('.nav',{y:-40,opacity:0},{y:0,opacity:1,duration:1,clearProps:'transform'},'-=1');
   if($('.hero__badge')) tl.from('.hero__badge',{scale:0,rotate:-120,duration:1.4,ease:'back.out(1.6)'},'-=1');
   if($('.plate')) tl.from('.plate',{rotateY:-180,rotateZ:-40,scale:.3,opacity:0,transformPerspective:900,duration:1.8,ease:'expo.out'},'-=1.6');
   if($('.hero-tag')) tl.from('.hero-tag',{y:30,rotateX:-60,opacity:0,transformPerspective:800,duration:1.2,ease:'expo.out'},'-=1.2');
@@ -436,4 +436,178 @@ if(G) $$('.mo').forEach(m=>{
   m.addEventListener('click',run); m.addEventListener('mouseenter',run);
   ScrollTrigger.create({trigger:m,start:'top 80%',once:true,onEnter:run});
 });
+}
+
+/* ---------- Table 3D : carrousel des assiettes qui tourne tout seul ---------- */
+{
+const root=document.querySelector('.table3d');
+if(root){
+  const stage=root.querySelector('.t3-stage'), ring=root.querySelector('.t3-ring');
+  const cards=[...ring.querySelectorAll('.t3-card')], n=cards.length, step=360/n;
+  const nameBox=root.querySelector('.t3-name');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const G=window.gsap;
+  let rot=0, vel=0, R=0, hover=false, drag=null, active=false, front=-1, snapTw=null;
+  const AUTO=-9; /* degrés par seconde */
+
+  const layout=()=>{
+    const w=innerWidth, h=stage.clientHeight;
+    const cw=Math.round(Math.max(150,Math.min(w<601?w*.46:w*.17, h*.5, 290)));
+    R=Math.round((cw/2)/Math.tan(Math.PI/n)*1.14);
+    root.style.setProperty('--cw',cw+'px');
+    stage.style.setProperty('--p',Math.round(Math.max(R*3,1200))+'px');
+    cards.forEach((c,i)=>c.style.transform=`rotateY(${i*step}deg) translateZ(${R}px)`);
+    paint();
+  };
+  const setName=i=>{
+    const c=cards[i], html=`<div class="t3-in"><span class="t3-tag">${c.dataset.tag}</span><b>${c.dataset.name}</b></div>`;
+    const old=nameBox.querySelector('.t3-in');
+    nameBox.insertAdjacentHTML('beforeend',html);
+    const nw=nameBox.lastElementChild;
+    if(G && !reduce){
+      G.fromTo(nw,{yPercent:100,opacity:0},{yPercent:0,opacity:1,duration:.7,ease:'expo.out'});
+      old && G.to(old,{yPercent:-100,opacity:0,duration:.5,ease:'expo.in',onComplete:()=>old.remove()});
+    } else old && old.remove();
+  };
+  const paint=()=>{
+    ring.style.transform=`translateZ(${-R}px) rotateX(-7deg) rotateY(${rot}deg)`;
+    let best=0,bc=-2;
+    for(let i=0;i<n;i++){
+      const a=(i*step+rot)*Math.PI/180, c=Math.cos(a);
+      cards[i].style.opacity=(.18+.82*Math.pow((c+1)/2,1.6)).toFixed(3);
+      cards[i].style.zIndex=Math.round(c*100)+100;
+      if(c>bc){bc=c;best=i;}
+    }
+    if(best!==front){front=best;setName(best);}
+  };
+  const goTo=delta=>{
+    const target=Math.round(rot/step)*step - delta*step;
+    vel=0;
+    if(G){ snapTw&&snapTw.kill(); const o={r:rot}; snapTw=G.to(o,{r:target,duration:reduce?0:.9,ease:'expo.out',onUpdate:()=>{rot=o.r;paint();},onComplete:()=>snapTw=null}); }
+    else { rot=target; paint(); }
+  };
+  const toCard=i=>{ let d=((-(i*step)-rot)%360+540)%360-180; goTo(-Math.round(d/step)); };
+
+  /* animation continue, seulement quand le carrousel est visible */
+  if(G){
+    G.ticker.add((t,dt)=>{
+      if(!active||drag||snapTw) return;
+      const s=dt/1000;
+      const auto=(reduce||hover)?0:AUTO;
+      vel*=Math.pow(.05,s);                 /* inertie qui s'amortit */
+      rot+= (auto + vel)*s;
+      paint();
+    });
+  }
+  new IntersectionObserver(es=>es.forEach(e=>active=e.isIntersecting),{rootMargin:'100px'}).observe(stage);
+
+  /* glisser (souris et doigt) */
+  stage.addEventListener('pointerdown',e=>{ drag={x:e.clientX,y:e.clientY,r:rot,t:performance.now(),lx:e.clientX,moved:false,id:e.pointerId}; snapTw&&snapTw.kill(); snapTw=null; });
+  addEventListener('pointermove',e=>{
+    if(!drag) return;
+    const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+    if(!drag.moved){ if(Math.abs(dx)<6) return; if(Math.abs(dy)>Math.abs(dx)) { drag=null; return; } drag.moved=true; try{stage.setPointerCapture(drag.id)}catch(_){} }
+    const now=performance.now(), k=.22;
+    vel=((e.clientX-drag.lx)*k)/Math.max(1,(now-drag.t))*1000; drag.t=now; drag.lx=e.clientX;
+    rot=drag.r+dx*k; paint();
+  });
+  addEventListener('pointerup',e=>{ if(!drag) return; const moved=drag.moved; drag=null; if(!moved){ const c=e.target.closest&&e.target.closest('.t3-card'); if(c) toCard(cards.indexOf(c)); } vel=Math.max(-400,Math.min(400,vel)); });
+  addEventListener('pointercancel',()=>drag=null);
+
+  if(matchMedia('(hover:hover)').matches){ stage.addEventListener('mouseenter',()=>hover=true); stage.addEventListener('mouseleave',()=>hover=false); }
+  root.querySelector('.t3-prev').addEventListener('click',()=>goTo(-1));
+  root.querySelector('.t3-next').addEventListener('click',()=>goTo(1));
+  stage.addEventListener('keydown',e=>{ if(e.key==='ArrowLeft'){e.preventDefault();goTo(-1);} if(e.key==='ArrowRight'){e.preventDefault();goTo(1);} });
+
+  /* le scroll donne un élan au carrousel */
+  if(window.ScrollTrigger && !reduce) ScrollTrigger.create({trigger:root,start:'top bottom',end:'bottom top',onUpdate:s=>{ if(!drag) vel+=gsap.utils.clamp(-60,60,s.getVelocity()/40); }});
+
+  /* entrée : l'anneau se déploie */
+  if(G && !reduce){
+    G.set(cards,{scale:.6});
+    G.to(cards,{scale:1,duration:1.6,ease:'expo.out',stagger:.04,scrollTrigger:{trigger:stage,start:'top 80%'}});
+    G.from(ring,{rotateZ:0,duration:0});
+  }
+  layout();
+  addEventListener('resize',()=>{clearTimeout(layout.t);layout.t=setTimeout(layout,150);});
+}
+}
+
+
+/* ---------- Orbite 3D du haut de page : les assiettes tournent toutes seules autour de l'arche ---------- */
+{
+const art=document.querySelector('.hero2:not(.hero2--page) .hero-art'), orbit=art&&art.querySelector('.orbit');
+if(orbit){
+  const cards=[...orbit.querySelectorAll('.ob-card')], n=cards.length, step=Math.PI*2/n;
+  const tag=art.querySelector('.hero-tag');
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const G=window.gsap;
+  let rot=0, speed=0, target=.24, R=200, tilt=.2, active=true, front=-1, hover=false, intro=reduce?1:0;
+  const layout=()=>{
+    const w=art.clientWidth;
+    R=Math.round(w*(innerWidth<561?.74:innerWidth<901?.72:.68));
+    /* l'orbite ne doit jamais passer sur les textes ni sortir de l'écran */
+    const ocGuess=Math.round(Math.max(64,Math.min(w*.3,150)));
+    const ar=art.getBoundingClientRect(), txt=art.closest('.hero__inner').firstElementChild.getBoundingClientRect();
+    const cx=ar.left+ar.width/2;
+    let leftLimit = (innerWidth>1100) ? txt.right+16 : 8;
+    const maxR=Math.max(w*.42, Math.min(cx-leftLimit, innerWidth-8-cx) - ocGuess/2);
+    R=Math.min(R, Math.round(maxR));
+    const oc=Math.round(Math.max(64,Math.min(w*.3,150)));
+    art.style.setProperty('--oc',oc+'px');
+    art.style.setProperty('--op',Math.round(R*4.2)+'px');
+    paint();
+  };
+  const setTag=i=>{
+    if(!tag) return;
+    const c=cards[i], old=tag.querySelector('.ht-in');
+    const nw=document.createElement('span'); nw.className='ht-in';
+    const b=document.createElement('b'); b.textContent=c.dataset.name; nw.append(b, document.createTextNode(c.dataset.tag));
+    if(G && !reduce && old){
+      G.killTweensOf(tag.children);
+      [...tag.children].forEach(x=>{ if(x!==old) x.remove(); });
+      G.to(old,{y:-12,opacity:0,duration:.22,ease:'power2.in',onComplete:()=>{
+        old.remove(); tag.append(nw);
+        G.fromTo(nw,{y:14,opacity:0},{y:0,opacity:1,duration:.5,ease:'expo.out'});
+      }});
+    } else { old&&old.remove(); tag.append(nw); }
+  };
+  const paint=()=>{
+    let best=0,bz=-1e9;
+    for(let i=0;i<n;i++){
+      const a=i*step+rot, x=Math.sin(a)*R*intro, z=Math.cos(a)*R*intro, y=Math.cos(a)*R*tilt*intro;
+      const c=cards[i];
+      c.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,${z.toFixed(1)}px)`;
+      c.style.opacity=(z<0? .45+.55*(1+z/R) : 1).toFixed(3);
+      if(z>bz){bz=z;best=i;}
+    }
+    if(best!==front){ front>-1&&cards[front].classList.remove('front'); cards[best].classList.add('front'); front=best; if(intro>.9) setTag(best); }
+  };
+  if(G){
+    G.ticker.add((t,dt)=>{
+      if(!active) return;
+      const goal=(reduce||hover)?0:target;
+      speed+= (goal-speed)*Math.min(1,dt/400);
+      rot-= speed*dt/1000;
+      paint();
+    });
+    if(!reduce){
+      const o={v:0};
+      G.to(o,{v:1,duration:2.2,ease:'expo.out',delay:document.querySelector('.loader')&&getComputedStyle(document.querySelector('.loader')).display!=='none'?3.6:1.1,onUpdate:()=>{intro=o.v;}});
+      G.from(cards,{scale:0,duration:1.4,ease:'back.out(1.7)',stagger:.06,delay:1.2});
+      /* le scroll accélère l'orbite */
+      window.ScrollTrigger && ScrollTrigger.create({trigger:'.hero',start:'top top',end:'bottom top',onUpdate:s=>{speed+=Math.min(1.5,Math.abs(s.getVelocity())/4000);}});
+    }
+  }
+  new IntersectionObserver(es=>es.forEach(e=>active=e.isIntersecting)).observe(art);
+  if(matchMedia('(hover:hover)').matches){ orbit.addEventListener('mouseover',()=>hover=true); orbit.addEventListener('mouseout',()=>hover=false); }
+  cards.forEach((c,i)=>c.addEventListener('click',()=>{
+    /* amène l'assiette cliquée devant */
+    const cur=((i*step+rot)%(Math.PI*2)+Math.PI*3)%(Math.PI*2)-Math.PI;
+    if(G){ const o={r:rot}; G.to(o,{r:rot-cur,duration:1,ease:'expo.out',onUpdate:()=>{rot=o.r;}}); } else { rot-=cur; paint(); }
+  }));
+  layout(); setTag(0);
+  addEventListener('resize',()=>{clearTimeout(layout.t);layout.t=setTimeout(layout,150);});
+  addEventListener('load',layout); document.fonts&&document.fonts.ready.then(layout);
+}
 }
