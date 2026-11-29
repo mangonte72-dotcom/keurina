@@ -10,9 +10,14 @@ const store = { get(k){try{return sessionStorage.getItem(k)}catch(e){return null
 $$('[data-nav]').forEach(a=>a.classList.toggle('on',a.dataset.nav===page));
 
 /* Image fallback: wax pattern if an image fails */
+/* Photos : img/<nom>.jpg (photos du restaurant) → sinon photo provisoire → sinon motif */
 $$('.ph img').forEach(img=>{
-  const fail=()=>img.closest('.ph').classList.add('noimg');
-  if(img.complete && img.naturalWidth===0) fail(); else img.addEventListener('error',fail);
+  const fail=()=>{
+    if(img.dataset.fallback && !img.dataset.tried){ img.dataset.tried='1'; img.src=img.dataset.fallback; return; }
+    img.closest('.ph').classList.add('noimg');
+  };
+  img.addEventListener('error',fail);
+  if(img.complete && img.naturalWidth===0) fail();
 });
 
 /* Today's row in hours table */
@@ -39,7 +44,12 @@ if(form){
     if(!ok){const first=$('.field.err input,.field.err textarea',form); first&&first.focus(); return;}
     const btn=$('button[type=submit]',form); btn.disabled=true; btn.firstChild.textContent='Envoi… ';
     try{
-      const res=await fetch('/',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form)).toString()});
+      const ep=form.dataset.endpoint, fd=new FormData(form);
+      fd.delete('bot-field'); fd.delete('form-name');
+      const data=Object.fromEntries(fd); data._subject='Keurina — nouvelle demande : '+(data.sujet||'contact'); data._template='table';
+      const res=ep
+        ? await fetch(ep,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(data)})
+        : await fetch('/',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(new FormData(form)).toString()});
       if(!res.ok) throw 0;
       box.classList.add('done');
       window.gsap && gsap.from('.sent > *',{y:30,opacity:0,stagger:.1,duration:.9,ease:'expo.out'});
@@ -106,6 +116,9 @@ if(!window.gsap || !window.ScrollTrigger){
   $('.loader')?.remove(); $('.curtain')?.remove();
 } else {
 gsap.registerPlugin(ScrollTrigger);
+ScrollTrigger.config({ignoreMobileResize:true,limitCallbacks:true});
+gsap.config({force3D:true});
+const isMobile=matchMedia('(max-width: 760px)').matches;
 
 /* Smooth scroll */
 if(window.Lenis && !reduce){
@@ -154,6 +167,9 @@ const heroIn=()=>{
     .from('.fade',{y:30,opacity:0,duration:1,stagger:.1},'-=1')
     .from('.nav',{y:-40,opacity:0,duration:1},'-=1');
   if($('.hero__badge')) tl.from('.hero__badge',{scale:0,rotate:-120,duration:1.4,ease:'back.out(1.6)'},'-=1');
+  if($('.plate')) tl.from('.plate',{rotateY:-180,rotateZ:-40,scale:.3,opacity:0,transformPerspective:900,duration:1.8,ease:'expo.out'},'-=1.6');
+  if($('.hero-tag')) tl.from('.hero-tag',{y:30,rotateX:-60,opacity:0,transformPerspective:800,duration:1.2,ease:'expo.out'},'-=1.2');
+  if($('.arch-ring')) tl.from('.arch-ring',{scale:.9,opacity:0,duration:1.6,ease:'expo.out'},'-=1.6');
   return tl;
 };
 const ready=()=>{document.body.classList.remove('loading');lenis&&lenis.start();ScrollTrigger.refresh();};
@@ -187,6 +203,8 @@ if($('.hero')){
     .to('.hero__title',{yPercent:-40,scale:.92,opacity:.2,ease:'none'},0)
     .to('.hero__foot,.hero__kicker',{y:-80,opacity:0,ease:'none'},0)
     .to('.hero__badge',{y:-160,ease:'none'},0);
+  if($('.plate')) gsap.to('.plate',{rotate:140,y:-60,ease:'none',scrollTrigger:{trigger:'.hero',start:'top top',end:'bottom top',scrub:true}});
+  if($('.hero-tag')) gsap.to('.hero-tag',{y:-120,ease:'none',scrollTrigger:{trigger:'.hero',start:'top top',end:'bottom top',scrub:true}});
 }
 
 /* Nav state */
@@ -201,7 +219,9 @@ ScrollTrigger.create({start:0,end:'max',onUpdate:s=>{
 /* ---------- Reveals ---------- */
 $$('.split').forEach(h=>gsap.from($$('.line > span',h),{yPercent:110,rotate:3,duration:1.3,ease:'expo.out',stagger:.07,scrollTrigger:{trigger:h,start:'top 85%'}}));
 $$('.reveal').forEach(el=>gsap.from(el,{y:50,opacity:0,duration:1.2,ease:'expo.out',scrollTrigger:{trigger:el,start:'top 88%'}}));
-$$('.clip').forEach(el=>gsap.fromTo(el,{clipPath:'inset(100% 0% 0% 0%)'},{clipPath:'inset(0% 0% 0% 0%)',duration:1.6,ease:'expo.inOut',scrollTrigger:{trigger:el,start:'top 85%'}}));
+/* Photos : dévoilement 3D (bascule en profondeur + rideau), regroupé par lots pour la fluidité */
+gsap.set('.clip',{clipPath:'inset(100% 0% 0% 0%)',rotateX:isMobile?10:22,y:isMobile?40:90,transformPerspective:1200});
+ScrollTrigger.batch('.clip',{start:'top 88%',once:true,onEnter:b=>gsap.to(b,{clipPath:'inset(0% 0% 0% 0%)',rotateX:0,y:0,duration:1.6,ease:'expo.out',stagger:.12,clearProps:'transform'})});
 $$('[data-speed]').forEach(img=>gsap.fromTo(img,{yPercent:-(+img.dataset.speed)},{yPercent:+img.dataset.speed,ease:'none',scrollTrigger:{trigger:img.closest('.ph'),start:'top bottom',end:'bottom top',scrub:true}}));
 $$('.stagger').forEach(g=>gsap.from(g.children,{y:80,opacity:0,duration:1.2,stagger:.12,ease:'expo.out',scrollTrigger:{trigger:g,start:'top 82%'}}));
 
@@ -223,13 +243,17 @@ mm.add('(min-width: 761px)',()=>{
     const dist=()=>track.scrollWidth-innerWidth;
     const tween=gsap.to(track,{x:()=>-dist(),ease:'none',scrollTrigger:{trigger:'#trackWrap',start:'center center',end:()=>'+='+dist(),pin:true,scrub:1,invalidateOnRefresh:true,anticipatePin:1,onUpdate:s=>gsap.set('#prog',{scaleX:s.progress})}});
     $$('.dish .ph img').forEach(img=>gsap.to(img,{scale:1,ease:'none',scrollTrigger:{trigger:img.closest('.dish'),containerAnimation:tween,start:'left right',end:'center center',scrub:true}}));
-    $$('.dish').forEach(d=>gsap.from(d,{rotate:4,y:60,ease:'none',scrollTrigger:{trigger:d,containerAnimation:tween,start:'left right',end:'left 60%',scrub:true}}));
+    /* Coverflow 3D : chaque plat pivote en entrant puis en sortant */
+    $$('.dish').forEach(d=>{
+      gsap.fromTo(d,{rotateY:-38,z:-260,opacity:.4},{rotateY:0,z:0,opacity:1,ease:'none',immediateRender:false,scrollTrigger:{trigger:d,containerAnimation:tween,start:'left right',end:'center 55%',scrub:true}});
+      gsap.fromTo(d,{rotateY:0,z:0},{rotateY:32,z:-200,ease:'none',immediateRender:false,scrollTrigger:{trigger:d,containerAnimation:tween,start:'center 45%',end:'right left',scrub:true}});
+    });
   }
   /* Tea floats */
   if($('.tea')){
     gsap.timeline({scrollTrigger:{trigger:'.tea',start:'top top',end:'+=120%',pin:true,scrub:1}})
-      .from('.f1',{x:-300,y:200,rotate:-30,scale:.4},0).from('.f2',{x:300,y:-150,rotate:40,scale:.4},0)
-      .from('.f3',{x:-200,y:300,rotate:20,scale:.4},0).from('.f4',{x:300,y:250,rotate:-40,scale:.4},0)
+      .from('.f1',{x:-300,y:200,rotate:-30,rotateY:-180,z:-400,scale:.4,transformPerspective:1000},0).from('.f2',{x:300,y:-150,rotate:40,rotateX:160,z:-400,scale:.4,transformPerspective:1000},0)
+      .from('.f3',{x:-200,y:300,rotate:20,rotateY:140,z:-400,scale:.4,transformPerspective:1000},0).from('.f4',{x:300,y:250,rotate:-40,rotateX:-150,z:-400,scale:.4,transformPerspective:1000},0)
       .from('.tea .h2',{scale:.7},0)
       .to('.f1',{y:-120,rotate:12},.6).to('.f2',{y:-200,rotate:-10},.6).to('.f3',{y:-80},.6).to('.f4',{y:-160,rotate:8},.6);
   }
@@ -251,12 +275,58 @@ mm.add('(max-width: 760px)',()=>{
 /* Marquee with scroll velocity */
 if($('#marq')){
   const marq=gsap.to('#marq',{xPercent:-50,duration:22,ease:'none',repeat:-1});
+  ScrollTrigger.create({trigger:'.marquee',start:'top bottom',end:'bottom top',onToggle:s=>s.isActive?marq.play():marq.pause()});
   ScrollTrigger.create({trigger:'.marquee',start:'top bottom',end:'bottom top',onUpdate:s=>{
     const v=gsap.utils.clamp(-6,6,s.getVelocity()/300);
     gsap.to(marq,{timeScale:1+Math.abs(v),duration:.3,overwrite:true});
     gsap.to('#marq',{skewX:-v,duration:.4,overwrite:'auto'});
     gsap.to(marq,{timeScale:1,duration:1.2,delay:.3});
   }});
+}
+
+/* ---------- Carrousel 3D de la galerie ---------- */
+const ringSec=$('.ring-sec');
+if(ringSec){
+  const ring=$('.ring',ringSec), cards=$$('.card',ring), n=cards.length, step=360/n;
+  const state={rot:0};
+  let R=0;
+  const layout=()=>{
+    const w=innerWidth, h=ringSec.clientHeight;
+    const cw=Math.round(Math.min(w<761?w*.5:w*.21, h*.42, 360));
+    const r=Math.round((cw/2)/Math.tan(Math.PI/n)*1.18);
+    R=r;
+    ringSec.style.setProperty('--cw',cw+'px');
+    ringSec.style.setProperty('--persp',Math.round(Math.max(r*2.6,1100))+'px');
+    cards.forEach((c,i)=>c.style.transform=`rotateY(${i*step}deg) translateZ(${r}px)`);
+    paint();
+  };
+  const ops=cards.map(c=>gsap.quickSetter(c,'opacity'));
+  let front=-1;
+  const paint=()=>{
+    gsap.set(ring,{rotateY:state.rot,rotateX:-6,z:-R});
+    let best=-1,bestCos=-2;
+    cards.forEach((c,i)=>{
+      const a=(i*step+state.rot)*Math.PI/180, cos=Math.cos(a);
+      ops[i](.3+.7*Math.max(0,(cos+1)/2)**1.4);
+      if(cos>bestCos){bestCos=cos;best=i;}
+    });
+    if(best!==front){ if(front>-1) cards[front].classList.remove('front'); cards[best].classList.add('front'); front=best; }
+  };
+  layout();
+  addEventListener('resize',()=>{clearTimeout(layout.t);layout.t=setTimeout(layout,150);});
+  if(reduce){ paint(); }
+  else{
+    gsap.timeline({scrollTrigger:{trigger:ringSec,start:'top top',end:()=>'+='+Math.round(innerHeight*(isMobile?1.6:2.4)),pin:true,scrub:1,anticipatePin:1,invalidateOnRefresh:true}})
+      .to(state,{rot:-(360-step),ease:'none',onUpdate:paint});
+    /* entrée : l'anneau monte du fond */
+    gsap.from(ring,{opacity:0,duration:1.4,ease:'expo.out',scrollTrigger:{trigger:ringSec,start:'top 70%'}});
+    /* glisser au doigt / à la souris pour tourner aussi */
+    let sx=null, base=0;
+    const stage=$('.ring-stage',ringSec);
+    stage.addEventListener('pointerdown',e=>{sx=e.clientX;base=state.rot;});
+    addEventListener('pointerup',()=>{ if(sx===null) return; sx=null; const snap=Math.round(state.rot/step)*step; gsap.to(state,{rot:snap,duration:.8,ease:'expo.out',onUpdate:paint}); });
+    addEventListener('pointermove',e=>{ if(sx===null||e.pointerType==='touch') return; state.rot=base+(e.clientX-sx)*.25; paint(); });
+  }
 }
 
 /* Map */
@@ -287,17 +357,24 @@ if(fine && !reduce){
     const imgs=$$('.ph',box);
     const bx=gsap.quickTo(box,'x',{duration:.6,ease:'power3'}),by=gsap.quickTo(box,'y',{duration:.6,ease:'power3'});
     let lastX=0;
-    svc.addEventListener('mousemove',e=>{bx(e.clientX-150);by(e.clientY-190);gsap.to(box,{rotate:gsap.utils.clamp(-12,12,(e.clientX-lastX)*.6),duration:.5});lastX=e.clientX;});
+    const br=gsap.quickTo(box,'rotate',{duration:.5,ease:'power3'});
+    svc.addEventListener('mousemove',e=>{bx(e.clientX-150);by(e.clientY-190);br(gsap.utils.clamp(-12,12,(e.clientX-lastX)*.6));lastX=e.clientX;});
     $$('li',svc).forEach(li=>li.addEventListener('mouseenter',()=>imgs.forEach((p,i)=>p.classList.toggle('on',i==li.dataset.i))));
     svc.addEventListener('mouseenter',()=>gsap.to(box,{opacity:1,scale:1,duration:.5,ease:'expo.out'}));
     svc.addEventListener('mouseleave',()=>gsap.to(box,{opacity:0,scale:.6,duration:.4}));
   }
   const hero=$('.hero');
-  hero && hero.addEventListener('mousemove',e=>{
-    const dx=e.clientX/innerWidth-.5,dy=e.clientY/innerHeight-.5;
-    gsap.to('.hero__media img',{x:dx*-30,y:dy*-20,duration:1.2,ease:'power3'});
-    $('.hero__badge') && gsap.to('.hero__badge',{x:dx*40,duration:1.2,ease:'power3'});
-  });
+  if(hero){
+    const himg=$('.hero__media img'), hb=$('.hero__badge');
+    const hx=gsap.quickTo(himg,'x',{duration:1.2,ease:'power3'}), hy=gsap.quickTo(himg,'y',{duration:1.2,ease:'power3'});
+    const hrx=gsap.quickTo('.hero__title','rotateY',{duration:1.2,ease:'power3'}), hry=gsap.quickTo('.hero__title','rotateX',{duration:1.2,ease:'power3'});
+    const bx2=hb?gsap.quickTo(hb,'x',{duration:1.2,ease:'power3'}):null;
+    gsap.set('.hero__title',{transformPerspective:1200});
+    hero.addEventListener('mousemove',e=>{
+      const dx=e.clientX/innerWidth-.5,dy=e.clientY/innerHeight-.5;
+      hx(dx*-30); hy(dy*-20); hrx(dx*10); hry(dy*-8); bx2&&bx2(dx*40);
+    });
+  }
   $$('.val').forEach(v=>{
     v.addEventListener('mousemove',e=>{const r=v.getBoundingClientRect();gsap.to(v,{rotateY:((e.clientX-r.left)/r.width-.5)*10,rotateX:-((e.clientY-r.top)/r.height-.5)*10,transformPerspective:800,duration:.5});});
     v.addEventListener('mouseleave',()=>gsap.to(v,{rotateX:0,rotateY:0,duration:.8,ease:'elastic.out(1,.5)'}));
